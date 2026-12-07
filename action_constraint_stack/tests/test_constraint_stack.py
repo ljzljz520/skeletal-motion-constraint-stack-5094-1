@@ -10,6 +10,11 @@ from acs.constraints import (
     CopyLocation, CopyRotation, LimitDistance, LimitRotation, TrackTo,
 )
 from acs.evaluator import ConstraintStack, fingerprint_worlds
+from acs.flipbook import (
+    ANIMATION_CARDS, GROUP_CARD, LOBBY, FAMILY,
+    build_flipbook, default_permissions, permissions_animation_revoked,
+    record_flipbook,
+)
 from acs.math3d import Quat, Transform, Vec3
 from acs.reference import reference_evaluate
 from acs.skeleton import Skeleton
@@ -273,6 +278,23 @@ class TestReferenceOracle(unittest.TestCase):
         self.assertTrue(ref["matches_evaluator"])
         self.assertEqual(ref["write_order"], app.last_report.write_order)
 
+    def test_oracle_ignores_soft_disconnected_ring(self):
+        # Regression: the oracle must build its ring graph from the constraints
+        # that actually run. If it re-scans the full list it resurrects the ring
+        # the soft mode just broke and falsely reports infeasibility.
+        app = RigApp()
+        app.load_scenario("mutual_aim_soft")
+        app.set_mode("soft")
+        app.timeline.apply_frame(2)
+        report = app.evaluate()
+        self.assertTrue(report.ok)
+        self.assertEqual(report.cycles, [])
+        ref = app.reference_check()
+        self.assertTrue(ref["feasible"])
+        self.assertEqual(ref["cycles"], [])
+        self.assertTrue(ref["matches_evaluator"])
+        self.assertEqual(ref["write_order"], report.write_order)
+
 
 class TestModeCacheIsolation(unittest.TestCase):
     def test_mode_switch_is_not_served_from_cache(self):
@@ -343,6 +365,94 @@ class TestViewpoint(unittest.TestCase):
         app.set_influence("head_swing_copy", 0.95)
         app.evaluate()
         self.assertEqual(app.camera.to_dict(), before)
+
+
+class TestFlipbook(unittest.TestCase):
+    def _app(self):
+        app = RigApp()
+        app.load_scenario("mixed")
+        app.set_mode("strict")
+        return app
+
+    def test_group_card_shares_one_puppet_for_two_faces(self):
+        result = build_flipbook(self._app())
+        group = next(c for c in result.cards if c.frame_id == GROUP_CARD)
+        self.assertEqual(sorted(group.faces), ["face_alpha", "face_beta"])
+        # a single shared skeleton pose carries both faces
+        self.assertEqual(set(group.skeleton_worlds), {"paper_root",
+                                                       "paper_head",
+                                                       "paper_ribbon"})
+
+    def test_alpha_leaks_only_via_backprint_on_public_clip(self):
+        result = build_flipbook(self._app())
+        alpha_anim = next(t for t in result.takedowns
+                          if t.face == "face_alpha"
+                          and t.product == "public_animation")
+        # card 3's reverse overlaps both neighbours under fast flipping, so
+        # the leak shows across cards 2-4, but the source is card 3
+        self.assertEqual(alpha_anim.exposed_cards, [2, 3, 4])
+        # backprint-only leak -> single-card reshoot, not a cut
+        self.assertEqual(alpha_anim.action, "reshoot_one_card")
+        self.assertEqual(alpha_anim.touched_cards, [3])
+        # the run itself is kept contiguous
+        self.assertEqual(result.public_clip()["gif_frames"],
+                         list(ANIMATION_CARDS))
+
+    def test_private_album_keeps_both_faces(self):
+        result = build_flipbook(self._app())
+        album = result.private_album()
+        self.assertEqual(album["cards"], [1, 2, 3, 4])
+        self.assertEqual(sorted(album["visible_faces"]),
+                         ["face_alpha", "face_beta"])
+        self.assertEqual(album["withdrawn_faces"], [])
+
+    def test_public_still_erases_uncovered_alpha(self):
+        result = build_flipbook(self._app())
+        still = result.public_still()
+        self.assertEqual(still["cards"], [GROUP_CARD])
+        self.assertEqual(still["visible_faces"], ["face_beta"])
+        self.assertEqual(still["withdrawn_faces"], ["face_alpha"])
+
+    def test_public_clip_redacts_alpha_and_keeps_beta(self):
+        result = build_flipbook(self._app())
+        clip = result.public_clip()
+        self.assertEqual(clip["visible_faces"], ["face_beta"])
+        self.assertEqual(clip["withdrawn_faces"], ["face_alpha"])
+        self.assertEqual(clip["reshot_cards"], [3])
+
+    def test_still_and_animation_permissions_are_independent(self):
+        # Revoking only the contiguous (animation) grant removes face_beta
+        # from the public clip while the public still keeps it.
+        app = self._app()
+        result = build_flipbook(app,
+                                permissions=permissions_animation_revoked())
+        self.assertEqual(result.public_still()["visible_faces"], ["face_beta"])
+        self.assertEqual(result.public_clip()["visible_faces"], [])
+        self.assertIn("face_beta", result.public_clip()["withdrawn_faces"])
+
+    def test_permission_signed_before_handoff(self):
+        perms = default_permissions()
+        self.assertTrue(all(p.signed for p in perms.values()))
+        self.assertIn(FAMILY, perms["甲家"].still_audiences)
+        self.assertNotIn(LOBBY, perms["甲家"].still_audiences)
+
+    def test_slow_flip_does_not_leak_backprint(self):
+        app = self._app()
+        slow = build_flipbook(app, fast=False)
+        self.assertNotIn("face_alpha", slow.public_clip()["withdrawn_faces"])
+        self.assertEqual(slow.public_clip()["reshot_cards"], [])
+        fast = build_flipbook(app, fast=True)
+        self.assertIn("face_alpha", fast.public_clip()["withdrawn_faces"])
+        self.assertEqual(fast.public_clip()["reshot_cards"], [3])
+
+    def test_recording_includes_private_and_public_flips(self):
+        rec = record_flipbook(self._app())
+        self.assertEqual(rec["private_album"]["audience"], FAMILY)
+        self.assertEqual(rec["public_clip"]["audience"], LOBBY)
+        self.assertIn("public_still", rec)
+        self.assertEqual(len(rec["faces_by_card"]), 4)
+        self.assertTrue(any(t["action"] == "reshoot_one_card"
+                            for t in rec["takedowns"]))
 
 
 class TestSingleInputChange(unittest.TestCase):

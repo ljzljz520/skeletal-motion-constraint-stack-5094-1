@@ -5,6 +5,11 @@
 const $ = (id) => document.getElementById(id);
 let ws = null;
 let STATE = null;
+let FLIPBOOK = null;        // record from the server (private album + public clip)
+let FLIPPLAY = [];          // card ids the viewer is flipping
+let FLIPINDEX = 0;
+let FLIPMODE = "album";     // "album" (私册) | "public" (公开动图)
+let flipTimer = null;
 let interactionMode = "orbit";
 
 function connect() {
@@ -24,6 +29,10 @@ function connect() {
     if (msg.type === "state") {
       STATE = msg.state;
       render();
+      requestFlipbook();
+    } else if (msg.type === "flipbook") {
+      FLIPBOOK = msg.data;
+      renderFlipbook();
     } else if (msg.type === "reference") {
       STATE = msg.state;
       render();
@@ -56,6 +65,151 @@ function render() {
   renderResidual();
   renderSnapshots();
   renderBanner();
+}
+
+// ------------------------------------------------------------- flipbook viewer
+function requestFlipbook() {
+  if (!ws || ws.readyState !== WebSocket.OPEN) return;
+  ws.send(JSON.stringify({ type: "flipbook_record" }));
+}
+
+function cardById(id) {
+  if (!FLIPBOOK || !FLIPBOOK.faces_by_card) return null;
+  return FLIPBOOK.faces_by_card[String(id)] || null;
+}
+
+function setFlipMode(mode) {
+  FLIPMODE = mode;
+  $("play-album").classList.toggle("on", mode === "album");
+  $("play-public").classList.toggle("on", mode === "public");
+  const data = FLIPBOOK || {};
+  if (mode === "album") {
+    FLIPPLAY = (data.private_album && data.private_album.cards) || [];
+  } else {
+    FLIPPLAY = (data.public_clip && data.public_clip.frames) || [];
+  }
+  FLIPINDEX = 0;
+  renderFlipViewer();
+}
+
+function currentFlipCardId() {
+  if (!FLIPPLAY.length) return null;
+  return FLIPPLAY[Math.min(FLIPINDEX, FLIPPLAY.length - 1)];
+}
+
+function publicErasedFaces() {
+  const data = FLIPBOOK || {};
+  const st = (data.public_still && data.public_still.withdrawn_faces) || [];
+  const cl = (data.public_clip && data.public_clip.withdrawn_faces) || [];
+  return new Set([...st, ...cl]);
+}
+
+function privateErasedFaces() {
+  const data = FLIPBOOK || {};
+  return new Set((data.private_album && data.private_album.withdrawn_faces) || []);
+}
+
+function renderFlipbook() {
+  if (!FLIPBOOK) return;
+  // Choose the default viewer per mode the first time data arrives.
+  if (!FLIPPLAY.length) setFlipMode(FLIPMODE);
+  renderFlipInfo();
+  renderFlipVerdicts();
+  renderFlipViewer();
+}
+
+function renderFlipInfo() {
+  const d = FLIPBOOK;
+  const rows = [];
+  const still = d.public_still || {};
+  const clip = d.public_clip || {};
+  const album = d.private_album || {};
+  rows.push(rowHtml("私册（家长翻动）", album.flip, (album.cards || []).join(","),
+    (album.visible_faces || []).join(", "),
+    (album.withdrawn_faces || []).join(", ") || "—"));
+  rows.push(rowHtml("公开合影（售票厅）", still.flip, (still.cards || []).join(","),
+    (still.visible_faces || []).join(", "),
+    (still.withdrawn_faces || []).join(", ") || "—"));
+  rows.push(rowHtml("公开动图（售票厅）", clip.flip, (clip.gif_frames || []).join(","),
+    (clip.visible_faces || []).join(", "),
+    (clip.withdrawn_faces || []).join(", ") || "—"));
+  $("flipbook-info").innerHTML = `
+    <table class="grid">
+      <tr><th>产品</th><th>翻法</th><th>纸卡</th><th>可见面孔</th><th>撤下</th></tr>
+      ${rows.join("")}
+    </table>
+    <p class="cmeta">家庭许可两张（静止合影 / 连贯动画）在签收前交到影社。</p>`;
+}
+
+function rowHtml(name, flip, cards, faces, withdrawn) {
+  return `<tr><td>${esc(name)}</td><td>${esc(flip || "—")}</td>
+    <td class="mono">${esc(cards || "—")}</td>
+    <td>${esc(faces || "—")}</td><td>${esc(withdrawn)}</td></tr>`;
+}
+
+function renderFlipVerdicts() {
+  const list = (FLIPBOOK.takedowns || []);
+  if (!list.length) { $("flipbook-verdicts").innerHTML = ""; return; }
+  const rows = list.map((t) => `
+    <tr>
+      <td>${esc(t.product)}</td>
+      <td>${esc(t.face)}</td>
+      <td>${t.permitted ? "通过" : "撤片"}</td>
+      <td class="mono">${esc(JSON.stringify(t.exposed_cards))}</td>
+      <td class="mono">${esc(t.action)}</td>
+      <td class="mono">${esc(JSON.stringify(t.touched_cards))}</td>
+      <td>${esc(t.note)}</td>
+    </tr>`).join("");
+  $("flipbook-verdicts").innerHTML = `
+    <h2>按露出的面孔给出的撤片结果</h2>
+    <table class="grid">
+      <tr><th>产品</th><th>面孔</th><th>结论</th><th>露出纸卡</th>
+          <th>撤片方式</th><th>触及纸卡</th><th>说明</th></tr>
+      ${rows}
+    </table>`;
+}
+
+function renderFlipViewer() {
+  const id = currentFlipCardId();
+  if (id == null) {
+    $("flip-svg").innerHTML = "";
+    $("flip-caption").textContent = "无纸卡";
+    return;
+  }
+  const stage = (FLIPBOOK.cards_svg || {})[String(id)] || null;
+  const card = cardById(id) || { front: [], back: [] };
+  const erased = FLIPMODE === "album" ? privateErasedFaces()
+                                      : publicErasedFaces();
+  const front = (card.front || []).filter((f) => !erased.has(f));
+  const back = card.back || [];
+  $("flip-caption").textContent =
+    `纸卡 ${id} · ${FLIPMODE === "album" ? "私册成品（家长翻动）" : "公开动图（售票厅）"}`;
+  const svg = stage ? (FLIPMODE === "album" ? stage.svg_album : stage.svg_public)
+                    : (STATE && STATE.svg ? STATE.svg : "");
+  $("flip-svg").innerHTML = svg;
+  $("flip-meta").innerHTML =
+    `正面面孔: ${esc(front.join(", ") || "—")} · 背印面孔: ${esc(back.join(", ") || "—")}` +
+    (erased.size ? ` · 已抹去: ${esc([...erased].join(", "))}` : "");
+  $("flip-pos").textContent = `${FLIPINDEX + 1} / ${FLIPPLAY.length}`;
+}
+
+function flipStep(delta) {
+  if (!FLIPPLAY.length) return;
+  FLIPINDEX = (FLIPINDEX + delta + FLIPPLAY.length) % FLIPPLAY.length;
+  renderFlipViewer();
+}
+
+function flipPlayToggle() {
+  if (flipTimer) {
+    clearInterval(flipTimer);
+    flipTimer = null;
+    $("flip-play").textContent = "▶ 连续翻动";
+    $("flip-play").classList.remove("on");
+    return;
+  }
+  $("flip-play").textContent = "⏸ 停止";
+  $("flip-play").classList.add("on");
+  flipTimer = setInterval(() => flipStep(1), 650);
 }
 
 function renderControls() {
@@ -283,6 +437,22 @@ $("save-view").addEventListener("click", () => {
 });
 $("restore-view").addEventListener("click", () =>
   send({ type: "restore_view", name: $("view-select").value || "paper_observation" }));
+
+// ------------------------------------------------------- flipbook controls
+$("play-album").addEventListener("click", () => setFlipMode("album"));
+$("play-public").addEventListener("click", () => setFlipMode("public"));
+$("flip-prev").addEventListener("click", () => flipStep(-1));
+$("flip-next").addEventListener("click", () => flipStep(1));
+$("flip-play").addEventListener("click", flipPlayToggle);
+
+// ------------------------------------------------------- internal markers
+function setInternalVisible(show) {
+  document.body.classList.toggle("show-internal", show);
+  $("marker-toggle").classList.toggle("on", show);
+  $("marker-toggle").textContent = show ? "内部标记：展开" : "内部标记：收起";
+}
+$("marker-toggle").addEventListener("click", () =>
+  setInternalVisible(!document.body.classList.contains("show-internal")));
 
 // ------------------------------------------------------ pointer interactions
 (function pointer() {

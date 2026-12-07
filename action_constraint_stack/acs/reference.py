@@ -118,7 +118,11 @@ def reference_evaluate(skeleton, input_locals: Dict[str, Transform],
     disconnected_names = set(disconnected_names or ())
     active = [c for c in constraints
               if c.enabled and c.name not in disconnected_names]
-    edges, rings = reference_dependency_graph(skeleton, constraints)
+    # The ring graph must be built from the constraints that will actually run.
+    # Feeding it the full list would resurrect the very ring a soft disconnect
+    # was chosen to break, and the oracle would wrongly report infeasibility
+    # for a run the evaluator solved.
+    edges, rings = reference_dependency_graph(skeleton, active)
 
     if rings:
         worlds = _forward_kinematics(skeleton, input_locals)

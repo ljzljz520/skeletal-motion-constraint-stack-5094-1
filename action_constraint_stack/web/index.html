@@ -3,56 +3,98 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>动作约束栈 · 纸关节</title>
+<title>儿童剧院的留影翻页机 · 纸偶动画编辑器</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header>
-  <h1>动作约束栈 <span class="sub">三处相连的纸关节</span></h1>
-  <div class="conn"><span id="conn-dot" class="dot off"></span><span id="conn-text">连接中…</span></div>
+  <h1>儿童剧院的留影翻页机 <span class="sub">剧终翻动纸卡合成合影</span></h1>
+  <div class="conn">
+    <button id="marker-toggle" class="marker-toggle" title="收起/展开编辑器内部标记">
+      内部标记：收起
+    </button>
+    <span id="conn-dot" class="dot off"></span><span id="conn-text">连接中…</span>
+  </div>
 </header>
 
 <main>
-  <section class="viewport box">
-    <div class="toolbar">
-      <label>场景
-        <select id="scenario"></select>
-      </label>
-      <label>环处理
-        <select id="mode">
-          <option value="strict">strict（拒绝环）</option>
-          <option value="soft">soft（断开软约束）</option>
-          <option value="iterative">iterative（迭代求解）</option>
-        </select>
-      </label>
-      <label>帧
-        <input id="frame" type="range" min="1" max="4" step="1" value="1">
-        <span id="frame-label" class="mono">1</span>
-      </label>
-      <button id="step-back" title="反向拖帧">◀ 反向拖帧</button>
-      <button id="step-fwd">正向拖帧 ▶</button>
-      <button id="recompute" title="禁用缓存重新求值">禁用缓存重算</button>
-      <button id="oracle">参照值核对</button>
+  <section class="left">
+    <!-- 留影翻页机：观众亲手翻动纸卡，看着就是成品 -->
+    <div class="box flipbox">
+      <div class="toolbar">
+        <label class="title">儿童剧院的留影翻页机
+          <span class="hint">观众自己翻动纸卡合成合影</span>
+        </label>
+        <span class="sep"></span>
+        <button id="play-album" class="toggle on">翻私册（家长）</button>
+        <button id="play-public" class="toggle">公开动图（售票厅）</button>
+        <button id="flip-play">▶ 连续翻动</button>
+        <button id="flip-prev">◀ 上一张</button>
+        <button id="flip-next">下一张 ▶</button>
+        <span id="flip-pos" class="mono">1 / 4</span>
+      </div>
+      <div class="flip-layout">
+        <div id="flip-stage" class="flip-stage">
+          <div class="cap" id="flip-caption">纸卡 1 · 站内成品</div>
+          <div id="flip-svg" class="flip-svg"></div>
+          <div class="cmeta" id="flip-meta"></div>
+        </div>
+        <div id="flipbook-info" class="flip-info"></div>
+      </div>
+      <div id="flipbook-verdicts" class="flip-verdicts"></div>
     </div>
-    <div class="toolbar">
-      <button id="mode-orbit" class="toggle on">相机旋转</button>
-      <button id="mode-drag" class="toggle">拖动头部</button>
-      <button id="nudge-left">头左摆</button>
-      <button id="nudge-right">头右摆</button>
-      <button id="nudge-up">头上探</button>
-      <button id="nudge-down">头下压</button>
-      <span class="sep"></span>
-      <button id="zoom-in">放大</button>
-      <button id="zoom-out">缩小</button>
-      <button id="save-view">保存视点</button>
-      <button id="restore-view">恢复观察视点</button>
-      <select id="view-select"></select>
+
+    <!-- 纸偶动画编辑器：主成品视图 + 相机 -->
+    <div class="viewport box">
+      <div class="toolbar">
+        <label class="title">纸偶动画编辑器
+          <span class="hint">三处相连的纸关节</span>
+        </label>
+        <button id="mode-orbit" class="toggle on">相机旋转</button>
+        <button id="mode-drag" class="toggle">拖动头部</button>
+        <button id="nudge-left">头左摆</button>
+        <button id="nudge-right">头右摆</button>
+        <button id="nudge-up">头上探</button>
+        <button id="nudge-down">头下压</button>
+        <span class="sep"></span>
+        <button id="zoom-in">放大</button>
+        <button id="zoom-out">缩小</button>
+        <button id="save-view">保存视点</button>
+        <button id="restore-view">恢复观察视点</button>
+        <select id="view-select"></select>
+      </div>
+      <div id="svg-host" class="svg-host"></div>
+      <div id="banner" class="banner hidden"></div>
+
+      <!-- 内部标记：编辑器编辑/求值控件，默认收起 -->
+      <div class="internal">
+        <div class="toolbar">
+          <label>场景 <select id="scenario"></select></label>
+          <label>环处理
+            <select id="mode">
+              <option value="strict">strict（拒绝环）</option>
+              <option value="soft">断开软约束</option>
+              <option value="iterative">迭代求解</option>
+            </select>
+          </label>
+          <label>帧
+            <input id="frame" type="range" min="1" max="4" step="1" value="1">
+            <span id="frame-label" class="mono">1</span>
+          </label>
+          <button id="step-back" title="反向拖帧">◀ 反向拖帧</button>
+          <button id="step-fwd">正向拖帧 ▶</button>
+          <button id="recompute" title="禁用缓存重新求值">禁用缓存重算</button>
+          <button id="oracle">参照值核对</button>
+        </div>
+      </div>
     </div>
-    <div id="svg-host" class="svg-host"></div>
-    <div id="banner" class="banner hidden"></div>
   </section>
 
   <section class="side">
+    <div class="box">
+      <h2>动作约束栈 <span class="hint">交接之后</span></h2>
+      <p class="cmeta">交付与撤片在留影翻页机完成；此处编辑纸偶的动作约束。</p>
+    </div>
     <div class="box">
       <h2>约束次序 <span class="hint">可上下移动 / 交换</span></h2>
       <ol id="constraint-list" class="constraints"></ol>
@@ -61,15 +103,16 @@
       <h2>依赖与环</h2>
       <div id="deps"></div>
     </div>
-    <div class="box">
+    <!-- 以下为编辑器内部标记，默认收起 -->
+    <div class="box internal">
       <h2>求值轨迹（写入顺序）</h2>
       <div id="trace"></div>
     </div>
-    <div class="box">
+    <div class="box internal">
       <h2>残差与缓存审计</h2>
       <div id="residual"></div>
     </div>
-    <div class="box">
+    <div class="box internal">
       <h2>各约束写入后的局部画面</h2>
       <div id="snapshots" class="snaps"></div>
     </div>

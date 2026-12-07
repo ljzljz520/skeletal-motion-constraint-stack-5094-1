@@ -24,6 +24,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
 from .app import RigApp
+from .flipbook import (build_flipbook, card_svgs, record_result,
+                       render_flipbook_html)
 
 WEB_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web")
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
@@ -156,6 +158,16 @@ class ActionHandler:
             app.restore_viewpoint(action["name"])
         elif kind == "recompute_no_cache":
             app.re_evaluate_no_cache()
+        elif kind == "flipbook_record":
+            result = build_flipbook(app)
+            payload = record_result(result)
+            payload["cards_svg"] = card_svgs(app, result)
+            return {"type": "flipbook", "data": payload}
+        elif kind == "flipbook_html":
+            result = build_flipbook(app)
+            return {"type": "flipbook_html",
+                    "html": render_flipbook_html(app, result),
+                    "data": record_result(result)}
         elif kind == "reference_check":
             return {"type": "reference", "data": app.reference_check(),
                     "state": app.state()}

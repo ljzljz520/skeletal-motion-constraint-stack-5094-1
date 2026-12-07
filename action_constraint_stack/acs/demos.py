@@ -119,7 +119,27 @@ def run_headless(out_path=None) -> str:
     app = RigApp()
     book = EvidenceBook()
 
-    # 0. 打开三处相连的纸关节
+    # 0. 儿童剧院的留影翻页机：家长翻出的私册 + 售票厅可见的公开动图 + 撤片结果
+    #    交付（留影翻页机）先于内部动作约束栈。
+    from .flipbook import build_flipbook, render_flipbook_html
+    app.load_scenario("mixed")
+    app.set_mode("strict")
+    fb = build_flipbook(app)
+    fb_ok = (
+        fb.public_clip()["withdrawn_faces"] == ["face_alpha"]
+        and fb.public_clip()["reshot_cards"] == [3]
+        and fb.private_album()["visible_faces"] == ["face_alpha", "face_beta"]
+        and fb.public_still()["visible_faces"] == ["face_beta"]
+    )
+    book.add(
+        "儿童剧院的留影翻页机：私册、公开动图与按露出面孔的撤片",
+        "一张卡上两位孩子共用一具木偶；一人只同意给家人看。快翻时相邻卡背印叠到公开页；"
+        "静止合影与连贯动画两种许可分开。按露出的面孔给出撤片结果：只重拍背印来源卡以保动作连贯。",
+        render_flipbook_html(app, fb),
+        "通过" if fb_ok else "失败",
+    )
+
+    # 1. 打开三处相连的纸关节
     app.timeline.apply_frame(1)
     report = app.evaluate()
     before_svg = _svg_for(app, title="静息纸偶：三处相连纸关节")
